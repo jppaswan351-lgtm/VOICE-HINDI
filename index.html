@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>लाइव वॉइस से हिंदी अनुवाद</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, "Noto Sans Devanagari", sans-serif; }
+body { background: #0f172a; color: #f8fafc; min-height: 100vh; padding: 16px; display: flex; justify-content: center; }
+.app { width: 100%; max-width: 540px; background: #1e293b; border-radius: 16px; padding: 18px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); display: flex; flex-direction: column; gap: 14px; }
+h1 { font-size: 1.25rem; text-align: center; color: #38bdf8; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+label { font-size: 0.85rem; color: #cbd5e1; }
+input, select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 0.95rem; outline: none; }
+input:focus, select:focus { border-color: #38bdf8; }
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; }
+button { border: none; border-radius: 12px; padding: 12px 14px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-save { background: #334155; color: #f8fafc; flex: 0 0 auto; padding: 10px 12px; }
+.btn-reset { background: #7f1d1d; color: #fecaca; flex: 0 0 auto; padding: 10px 12px; }
+.btn-start { background: #22c55e; color: #052e16; }
+.btn-stop { background: #ef4444; color: #ffffff; }
+.btn-util { background: #0ea5e9; color: #082f49; padding: 10px; font-size: 0.9rem; }
+.btn-clear { background: #475569; color: #f8fafc; padding: 10px; font-size: 0.9rem; }
+.status { font-size: 0.88rem; padding: 9px 12px; border-radius: 10px; background: #0f172a; border: 1px solid #334155; color: #e2e8f0; text-align: center; }
+.status.live { border-color: #22c55e; color: #86efac; }
+.status.error { border-color: #ef4444; color: #fca5a5; }
+.output { min-height: 240px; max-height: 50vh; overflow-y: auto; background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 14px; font-size: 1.15rem; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>किसी भी भाषा की आवाज़ → हिंदी टेक्स्ट</h1>
+  <div class="field">
+    <label for="apiKey">Gemini API Key (फ़ोन में ही सुरक्षित रहेगी)</label>
+    <div class="row">
+      <input type="password" id="apiKey" placeholder="AIza... वाली API Key डालें" autocomplete="off" />
+      <button type="button" class="btn-save" id="saveKeyBtn">सेव</button>
+      <button type="button" class="btn-reset" id="resetKeyBtn">रीसेट</button>
+    </div>
+  </div>
+  <div class="row">
+    <div class="field">
+      <label for="chunkSeconds">हर कितने सेकंड में अनुवाद हो</label>
+      <select id="chunkSeconds">
+        <option value="4000">4 सेकंड</option>
+        <option value="6000" selected>6 सेकंड</option>
+        <option value="8000">8 सेकंड</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="modelName">Gemini मॉडल</label>
+      <select id="modelName">
+        <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
+        <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+      </select>
+    </div>
+  </div>
+  <div class="row">
+    <button type="button" class="btn-start" id="startBtn">बोलना शुरू करें</button>
+    <button type="button" class="btn-stop" id="stopBtn" disabled>रोकें</button>
+  </div>
+  <div class="status" id="statusBox">तैयार है। API Key डालकर सेव करें और "बोलना शुरू करें" दबाएँ।</div>
+  <div class="field">
+    <label for="hindiOutput">स्क्रीन पर हिंदी अनुवाद</label>
+    <div class="output" id="hindiOutput"></div>
+  </div>
+  <div class="row">
+    <button type="button" class="btn-util" id="copyBtn">हिंदी कॉपी करें</button>
+    <button type="button" class="btn-clear" id="clearBtn">साफ़ करें</button>
+  </div>
+</div>
+<script>
+const apiKeyInput = document.getElementById("apiKey");
+const saveKeyBtn = document.getElementById("saveKeyBtn");
+const resetKeyBtn = document.getElementById("resetKeyBtn");
+const chunkSecondsSelect = document.getElementById("chunkSeconds");
+const modelNameSelect = document.getElementById("modelName");
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+const statusBox = document.getElementById("statusBox");
+const hindiOutput = document.getElementById("hindiOutput");
+const copyBtn = document.getElementById("copyBtn");
+const clearBtn = document.getElementById("clearBtn");
+const STORAGE_KEY = "gemini_voice_hindi_api_key";
+const API_HOST = "https://googleapis.com";
+let isRunning = false;
+let activeStream = null;
+let currentRecorder = null;
+let chunkTimer = null;
+let chosenMimeType = "";
+const requestQueue = new Array();
+let isSending = false;
+const savedKey = localStorage.getItem(STORAGE_KEY);
+if (savedKey) apiKeyInput.value = savedKey;
+function setStatus(text, type) {
+  statusBox.textContent = text;
+  statusBox.className = type ? "status " + type : "status";
+}
+saveKeyBtn.addEventListener("click", () => {
+  const key = apiKeyInput.value.trim();
+  if (!key) {
+    localStorage.removeItem(STORAGE_KEY);
+    setStatus("API Key खाली है। कृपया सही Key डालें।", "error");
+    return;
+  }
+  localStorage.setItem(STORAGE_KEY, key);
+  setStatus("API Key सेव हो गई। अब बोलना शुरू कर सकते हैं।", "live");
+});
+resetKeyBtn.addEventListener("click", () => {
+  if (isRunning) stopListening();
+  localStorage.removeItem(STORAGE_KEY);
+  apiKeyInput.value = "";
+  requestQueue.length = 0;
+  setStatus("पुरानी API Key रीसेट हो गई। अब नई Key पेस्ट करके सेव करें।", "");
+});
+function detectSupportedMimeType() {
+  const list = new Array("audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus");
+  for (const t of list) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t;
+  }
+  return "";
+}
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || "");
+      const idx = res.indexOf(",");
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error("ऑडियो पढ़ने में समस्या आई।"));
+    reader.readAsDataURL(blob);
+  });
+}
+async function sendAudioToGemini(audioBlob) {
+  const apiKey = apiKeyInput.value.trim();
+  if (!apiKey) throw new Error("Gemini API Key खाली है।");
+  const base64Audio = await blobToBase64(audioBlob);
+  const rawMime = (audioBlob.type || chosenMimeType || "audio/webm").split(";")[0];
+  const model = modelNameSelect.value;
+  const endpoint = API_HOST + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(apiKey);
+  const promptText = "Listen to this audio in any language. Automatically detect the spoken language and translate its exact meaning into clear, natural Hindi written strictly in Devanagari script. Output ONLY the Hindi translation text with no explanations or labels. If there is only silence or noise, return an empty string.";
+  const payload = {
+    contents: [{ role: "user", parts: [{ text: promptText }, { inlineData: { mimeType: rawMime, data: base64Audio } }] }],
+    generationConfig: { temperature: 0.1 }
+  };
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  let data = null;
+  try { data = await response.json(); } catch (e) { throw new Error("सर्वर से सही जवाब नहीं मिला (" + response.status + ")"); }
+  if (!response.ok) throw new Error((data && data.error && data.error.message) || "API त्रुटि (" + response.status + ")");
+  const cand = data.candidates && data.candidates[0];
+  const parts = (cand && cand.content && cand.content.parts) || new Array();
+  return parts.map((p) => p.text || "").join(" ").trim();
+}
+async function processQueue() {
+  if (isSending || requestQueue.length === 0) return;
+  isSending = true;
+  while (requestQueue.length > 0) {
+    const blob = requestQueue.shift();
+    try {
+      setStatus(isRunning ? "सुन रहा है और हिंदी में बदल रहा है..." : "आख़िरी आवाज़ का हिंदी अनुवाद हो रहा है...", "live");
+      const hindiText = await sendAudioToGemini(blob);
+      if (hindiText) {
+        hindiOutput.textContent = hindiOutput.textContent ? hindiOutput.textContent + " " + hindiText : hindiText;
+        hindiOutput.scrollTop = hindiOutput.scrollHeight;
+      }
+    } catch (err) {
+      setStatus("त्रुटि: " + err.message, "error");
+    }
+  }
+  isSending = false;
+  if (!isRunning && statusBox.className !== "status error") setStatus("रिकॉर्डिंग रुकी हुई है।", "");
+}
+function recordOneSegment() {
+  if (!isRunning || !activeStream) return;
+  const pieces = new Array();
+  const recorder = chosenMimeType ? new MediaRecorder(activeStream, { mimeType: chosenMimeType }) : new MediaRecorder(activeStream);
+  currentRecorder = recorder;
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) pieces.push(e.data); };
+  recorder.onstop = () => {
+    if (pieces.length > 0) {
+      const fullBlob = new Blob(pieces, { type: recorder.mimeType || chosenMimeType || "audio/webm" });
+      if (fullBlob.size > 1500) {
+        requestQueue.push(fullBlob);
+        processQueue();
+      }
+    }
+    if (isRunning) recordOneSegment();
+  };
+  recorder.start();
+  chunkTimer = setTimeout(() => {
+    if (recorder.state === "recording") recorder.stop();
+  }, Number(chunkSecondsSelect.value) || 6000);
+}
+async function startListening() {
+  const apiKey = apiKeyInput.value.trim();
+  if (!apiKey) { setStatus("पहले अपनी Gemini API Key डालकर सेव करें।", "error"); return; }
+  if (!window.isSecureContext) { setStatus("माइक्रोफ़ोन के लिए HTTPS लिंक (GitHub Pages) से खोलें।", "error"); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus("यह ब्राउज़र माइक्रोफ़ोन सपोर्ट नहीं करता।", "error"); return; }
+  
